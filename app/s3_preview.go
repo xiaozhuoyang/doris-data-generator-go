@@ -11,6 +11,7 @@ import (
 	"doris-data-generator-go/writer"
 
 	parquet "github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/format"
 )
 
 func runS3Preview(options Options) error {
@@ -35,7 +36,9 @@ func runS3Preview(options Options) error {
 	reader := parquet.NewReader(bytes.NewReader(body))
 	defer reader.Close()
 
-	columns := reader.Schema().Columns()
+	schema := reader.Schema()
+	columns := schema.Columns()
+	converters := parquetColumnConverters(schema, columns)
 	limit := minInt(options.Limit, int(reader.NumRows()))
 	fmt.Printf("Previewing s3://%s/%s rows=%d limit=%d\n", bucket, objectKey, reader.NumRows(), limit)
 
@@ -44,7 +47,7 @@ func runS3Preview(options Options) error {
 	for printed < limit {
 		n, err := reader.ReadRows(rows)
 		if n > 0 {
-			record := parquetRowToMap(rows[0], columns)
+			record := parquetRowToMap(rows[0], columns, converters)
 			encoded, marshalErr := json.Marshal(record)
 			if marshalErr != nil {
 				return marshalErr
@@ -81,29 +84,79 @@ func parseS3PreviewObject(defaultBucket, value string) (string, string, error) {
 	return defaultBucket, strings.TrimPrefix(value, "/"), nil
 }
 
-func parquetRowToMap(row parquet.Row, columns [][]string) map[string]any {
+type parquetValueConverter func(parquet.Value) any
+
+func parquetColumnConverters(schema *parquet.Schema, columns [][]string) []parquetValueConverter {
+	converters := make([]parquetValueConverter, len(columns))
+	for idx, column := range columns {
+		converters[idx] = parquetValueToAny
+		leaf, ok := schema.Lookup(column...)
+		if !ok {
+			continue
+		}
+		logicalType := leaf.Node.Type().LogicalType()
+		if logicalType == nil {
+			continue
+		}
+		switch {
+		case logicalType.Timestamp != nil:
+			converters[idx] = parquetTimestampValueToString(logicalType.Timestamp.Unit)
+		case logicalType.Date != nil:
+			converters[idx] = parquetDateValueToString
+		}
+	}
+	return converters
+}
+
+func parquetRowToMap(row parquet.Row, columns [][]string, converters []parquetValueConverter) map[string]any {
 	record := make(map[string]any, len(columns))
 	row.Range(func(columnIndex int, columnValues []parquet.Value) bool {
 		if columnIndex < 0 || columnIndex >= len(columns) {
 			return true
 		}
 		name := strings.Join(columns[columnIndex], ".")
+		convert := parquetValueToAny
+		if columnIndex < len(converters) && converters[columnIndex] != nil {
+			convert = converters[columnIndex]
+		}
 		if len(columnValues) == 0 || columnValues[0].IsNull() {
 			record[name] = nil
 			return true
 		}
 		if len(columnValues) == 1 {
-			record[name] = parquetValueToAny(columnValues[0])
+			record[name] = convert(columnValues[0])
 			return true
 		}
 		values := make([]any, 0, len(columnValues))
 		for _, value := range columnValues {
-			values = append(values, parquetValueToAny(value))
+			values = append(values, convert(value))
 		}
 		record[name] = values
 		return true
 	})
 	return record
+}
+
+func parquetTimestampValueToString(unit format.TimeUnit) parquetValueConverter {
+	return func(value parquet.Value) any {
+		raw := value.Int64()
+		var timestamp time.Time
+		switch {
+		case unit.Millis != nil:
+			timestamp = time.UnixMilli(raw)
+		case unit.Micros != nil:
+			timestamp = time.UnixMicro(raw)
+		case unit.Nanos != nil:
+			timestamp = time.Unix(0, raw)
+		default:
+			return raw
+		}
+		return timestamp.UTC().Format("2006-01-02 15:04:05.000000")
+	}
+}
+
+func parquetDateValueToString(value parquet.Value) any {
+	return time.Unix(0, 0).UTC().AddDate(0, 0, int(value.Int32())).Format("2006-01-02")
 }
 
 func parquetValueToAny(value parquet.Value) any {
