@@ -278,6 +278,23 @@ Notes:
 - `--s3-region` is required for AWS Signature V4 signing. For MinIO or other S3-compatible services, use the region configured by that service, often `us-east-1`.
 - Do not pass `--group-commit` unless you explicitly want `group_commit=async_mode`.
 
+## Preview S3 Parquet Rows
+
+Print the first rows from one Parquet object as JSON lines:
+
+```bash
+./doris-data-generator \
+  --s3-preview \
+  --s3-file oss://selectdb-minimax-bucket/minimax/jsonlog/data_20260523_234801.0000.parquet \
+  --limit 10 \
+  --oss-bucket selectdb-minimax-bucket \
+  --oss-endpoint oss-cn-shanghai-internal.aliyuncs.com \
+  --oss-ak "$S3_AK" \
+  --oss-sk "$S3_SK" \
+  --oss-addressing-style virtual-host \
+  --s3-region cn-shanghai
+```
+
 Run TVF import in a Doris compute cluster:
 
 ```bash

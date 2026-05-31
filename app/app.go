@@ -51,6 +51,8 @@ type Options struct {
 	RemapIntStringValues string
 	TVFImport            bool
 	S3Import             bool
+	S3Preview            bool
+	S3File               string
 	TVFBatchFiles        int
 	TVFLogType           string
 	TVFRemapString       string
@@ -94,6 +96,7 @@ type Options struct {
 	NoParquet            bool
 	Cleanup              bool
 	Debug                bool
+	Limit                int
 }
 
 func Run(args []string) error {
@@ -115,6 +118,9 @@ func Run(args []string) error {
 	}
 	if options.S3Import {
 		return runS3StreamLoadImport(options)
+	}
+	if options.S3Preview {
+		return runS3Preview(options)
 	}
 
 	columns, err := parseDDL(options)
@@ -572,6 +578,8 @@ func parseArgs(args []string) (Options, error) {
 	fs.StringVar(&options.TVFCluster, "tvf-cluster", "", "Doris cluster name for TVF import; runs USE @cluster before each insert")
 	fs.BoolVar(&options.SkipSchemaCheck, "skip-schema-check", true, "Skip parquet schema validation for TVF import")
 	fs.BoolVar(&options.S3Import, "s3-import", false, "Import parquet files from S3-compatible storage into Doris via Stream Load")
+	fs.BoolVar(&options.S3Preview, "s3-preview", false, "Preview rows from one Parquet file in S3-compatible storage")
+	fs.StringVar(&options.S3File, "s3-file", "", "S3 object key or s3://bucket/key for --s3-preview")
 	fs.StringVar(&options.S3Region, "s3-region", "", "S3 region for SigV4 signing")
 	fs.StringVar(&options.DDL, "ddl", "", "CREATE TABLE DDL statement")
 	fs.StringVar(&options.DDLFile, "ddl-file", "", "Path to SQL file containing CREATE TABLE statement")
@@ -611,6 +619,7 @@ func parseArgs(args []string) (Options, error) {
 	fs.BoolVar(&options.NoParquet, "no-parquet", false, "Skip parquet generation")
 	fs.BoolVar(&options.Cleanup, "cleanup", false, "Delete local files after upload")
 	fs.BoolVar(&options.Debug, "debug", false, "Print Stream Load responses")
+	fs.IntVar(&options.Limit, "limit", 10, "Maximum rows to preview")
 
 	if err := fs.Parse(args); err != nil {
 		return options, err
@@ -676,6 +685,21 @@ func parseArgs(args []string) (Options, error) {
 		}
 		if options.TVFBatchFiles <= 0 {
 			options.TVFBatchFiles = 10
+		}
+		return options, nil
+	}
+	if options.S3Preview {
+		if options.OSSBucket == "" || options.OSSEndpoint == "" || options.OSSAK == "" || options.OSSSK == "" {
+			return options, fmt.Errorf("--s3-preview requires --oss-bucket, --oss-endpoint, --oss-ak and --oss-sk")
+		}
+		if options.S3File == "" {
+			return options, fmt.Errorf("--s3-preview requires --s3-file")
+		}
+		if options.S3Region == "" {
+			return options, fmt.Errorf("--s3-preview requires --s3-region")
+		}
+		if options.Limit <= 0 {
+			options.Limit = 10
 		}
 		return options, nil
 	}

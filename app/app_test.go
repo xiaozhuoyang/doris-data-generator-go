@@ -370,6 +370,43 @@ func TestParseArgsSupportsOrderedStreamLoad(t *testing.T) {
 	}
 }
 
+func TestParseArgsSupportsS3Preview(t *testing.T) {
+	options, err := parseArgs([]string{
+		"--s3-preview",
+		"--s3-file", "oss://bucket/path/data.parquet",
+		"--oss-bucket", "bucket",
+		"--oss-endpoint", "s3.example.com",
+		"--oss-ak", "ak",
+		"--oss-sk", "sk",
+		"--s3-region", "us-east-1",
+		"--limit", "5",
+	})
+	if err != nil {
+		t.Fatalf("parseArgs returned error: %v", err)
+	}
+	if !options.S3Preview || options.S3File == "" || options.Limit != 5 {
+		t.Fatalf("unexpected options: %#v", options)
+	}
+}
+
+func TestParseS3PreviewObject(t *testing.T) {
+	bucket, key, err := parseS3PreviewObject("default", "oss://bucket/path/data.parquet")
+	if err != nil {
+		t.Fatalf("parseS3PreviewObject returned error: %v", err)
+	}
+	if bucket != "bucket" || key != "path/data.parquet" {
+		t.Fatalf("unexpected object: bucket=%s key=%s", bucket, key)
+	}
+
+	bucket, key, err = parseS3PreviewObject("default", "/path/data.parquet")
+	if err != nil {
+		t.Fatalf("parseS3PreviewObject returned error: %v", err)
+	}
+	if bucket != "default" || key != "path/data.parquet" {
+		t.Fatalf("unexpected object: bucket=%s key=%s", bucket, key)
+	}
+}
+
 func TestLoadConfigJSONFromFile(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "generator.json")
