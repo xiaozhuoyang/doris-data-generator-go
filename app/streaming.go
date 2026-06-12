@@ -167,6 +167,10 @@ func runDorisOnlyStreaming(
 		writerCount = 1
 	}
 	batchSize := maxInt(1, options.DorisBatchSize)
+	streamLoadHeaders, err := parseStreamLoadHeaders(options.StreamLoadHeaders)
+	if err != nil {
+		return err
+	}
 	bufferSize := maxInt(1, options.PipelineBuffer) * maxInt(generatorCount, writerCount)
 	taskCh := make(chan streamLoadBatchTask, bufferSize)
 	batchCh := make(chan streamLoadBatch, bufferSize)
@@ -224,7 +228,7 @@ func runDorisOnlyStreaming(
 		go func() {
 			defer writers.Done()
 			for batch := range batchCh {
-				result, err := dorisWriter.WriteBatch(batch.Rows)
+				result, err := dorisWriter.WriteBatchWithHeaders(batch.Rows, streamLoadHeaders)
 				if err != nil {
 					sendPipelineError(errCh, err)
 					cancel()
@@ -317,6 +321,40 @@ func cloneFieldConfigs(input map[string]config.FieldConfig) map[string]config.Fi
 		cloned.LogTypes = cloneWeightedLogTypes(value.LogTypes)
 		cloned.LogTypeValues = cloneStringSlice(value.LogTypeValues)
 		cloned.LogTypeWeights = cloneFloatSlice(value.LogTypeWeights)
+		if value.IDReuse != nil {
+			reuse := *value.IDReuse
+			reuse.PoolValues = cloneWeightedValues(value.IDReuse.PoolValues)
+			reuse.PoolWeights = cloneFloatSlice(value.IDReuse.PoolWeights)
+			if value.IDReuse.TimeSpan != nil {
+				timeSpan := *value.IDReuse.TimeSpan
+				reuse.TimeSpan = &timeSpan
+			}
+			if value.IDReuse.RepeatDist != nil {
+				repeatDist := *value.IDReuse.RepeatDist
+				repeatDist.Buckets = cloneIDRepeatBuckets(value.IDReuse.RepeatDist.Buckets)
+				reuse.RepeatDist = &repeatDist
+			}
+			if value.IDReuse.TraceGroup != nil {
+				traceGroup := *value.IDReuse.TraceGroup
+				traceGroup.Buckets = cloneIDTraceGroupBuckets(value.IDReuse.TraceGroup.Buckets)
+				reuse.TraceGroup = &traceGroup
+			}
+			cloned.IDReuse = &reuse
+		}
+		if value.LargeJSON != nil {
+			largeJSON := *value.LargeJSON
+			largeJSON.SizeBuckets = cloneSizeBuckets(value.LargeJSON.SizeBuckets)
+			cloned.LargeJSON = &largeJSON
+		}
+		if value.LargeText != nil {
+			largeText := *value.LargeText
+			largeText.SizeBuckets = cloneSizeBuckets(value.LargeText.SizeBuckets)
+			cloned.LargeText = &largeText
+		}
+		if value.DailyTimeDist != nil {
+			distribution := *value.DailyTimeDist
+			cloned.DailyTimeDist = &distribution
+		}
 		if value.Length != nil {
 			length := *value.Length
 			cloned.Length = &length
@@ -370,6 +408,27 @@ func cloneWeightedLogTypes(input []config.WeightedLogType) []config.WeightedLogT
 		return nil
 	}
 	return append([]config.WeightedLogType(nil), input...)
+}
+
+func cloneSizeBuckets(input []config.SizeBucket) []config.SizeBucket {
+	if input == nil {
+		return nil
+	}
+	return append([]config.SizeBucket(nil), input...)
+}
+
+func cloneIDRepeatBuckets(input []config.IDRepeatBucket) []config.IDRepeatBucket {
+	if input == nil {
+		return nil
+	}
+	return append([]config.IDRepeatBucket(nil), input...)
+}
+
+func cloneIDTraceGroupBuckets(input []config.IDTraceGroupBucket) []config.IDTraceGroupBucket {
+	if input == nil {
+		return nil
+	}
+	return append([]config.IDTraceGroupBucket(nil), input...)
 }
 
 func dateRangeAt(partitionDates [][]string, idx int) []string {

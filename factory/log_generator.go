@@ -65,6 +65,8 @@ func (LogGenerator) Generate(rng *rand.Rand, logType string, baseTime time.Time)
 		return generateJSONLog(rng, baseTime)
 	case "json_log_large":
 		return generateLargeJSONLog(rng, baseTime)
+	case "harness_agent_json":
+		return generateHarnessAgentLog(rng, baseTime)
 	case "cloudwatch_json":
 		return generateCloudWatchLog(rng, baseTime)
 	case "k8s_json":
@@ -72,6 +74,87 @@ func (LogGenerator) Generate(rng *rand.Rand, logType string, baseTime time.Time)
 	default:
 		return generateNginxAccessLog(rng, baseTime)
 	}
+}
+
+func generateHarnessAgentLog(rng *rand.Rand, baseTime time.Time) string {
+	return marshalLogJSON(generateHarnessAgentPayload(rng, baseTime))
+}
+
+func generateHarnessAgentPayload(rng *rand.Rand, baseTime time.Time) map[string]any {
+	eventType := randomChoice(rng, []string{
+		"agent_start", "agent_step", "llm_request", "llm_response", "tool_call",
+		"tool_result", "retrieval", "guardrail_check", "agent_finish", "agent_error",
+	})
+	status := randomChoice(rng, []string{"success", "success", "success", "retry", "failed", "timeout"})
+	inputTokens := randInt(rng, 500, 180000)
+	outputTokens := randInt(rng, 128, 64000)
+	toolStatus := "success"
+	if status == "failed" || status == "timeout" {
+		toolStatus = status
+	}
+	var errorCode any
+	if status == "failed" {
+		errorCode = randomChoice(rng, []string{"TOOL_EXECUTION_FAILED", "MODEL_RATE_LIMITED", "CONTEXT_LENGTH_EXCEEDED", "POLICY_DENIED"})
+	}
+
+	return map[string]any{
+		"timestamp":      baseTime.UTC().Format("2006-01-02T15:04:05.000000Z"),
+		"event_type":     eventType,
+		"trace_id":       randomHex(rng, 32),
+		"span_id":        randomHex(rng, 16),
+		"parent_span_id": randomHex(rng, 16),
+		"tenant_id":      fmt.Sprintf("tenant_%d", randInt(rng, 1, 5000)),
+		"org_id":         fmt.Sprintf("org_%d", randInt(rng, 1, 1000)),
+		"project_id":     fmt.Sprintf("project_%d", randInt(rng, 1, 500)),
+		"agent": map[string]any{
+			"id":      fmt.Sprintf("agent_%d", randInt(rng, 1, 10000)),
+			"name":    randomChoice(rng, []string{"pipeline-remediation-agent", "code-review-agent", "incident-summary-agent", "deploy-risk-agent"}),
+			"version": fmt.Sprintf("v%d.%d.%d", randInt(rng, 1, 3), randInt(rng, 0, 12), randInt(rng, 0, 20)),
+		},
+		"llm": map[string]any{
+			"provider":      randomChoice(rng, []string{"openai", "anthropic", "azure_openai", "bedrock"}),
+			"model":         randomChoice(rng, []string{"gpt-4o", "gpt-4.1", "claude-3-5-sonnet", "llama-3.1-70b"}),
+			"temperature":   randomChoice(rng, []float64{0.0, 0.1, 0.2, 0.4, 0.7}),
+			"input_tokens":  inputTokens,
+			"output_tokens": outputTokens,
+			"total_tokens":  inputTokens + outputTokens,
+			"latency_ms":    randInt(rng, 80, 120000),
+		},
+		"tool": map[string]any{
+			"name":        randomChoice(rng, []string{"github.read_file", "github.search_code", "shell.exec", "jira.get_issue", "k8s.get_pods", "logs.search", "vector.retrieve"}),
+			"status":      toolStatus,
+			"duration_ms": randInt(rng, 20, 30000),
+		},
+		"prompt":     randomChoice(rng, harnessPrompts),
+		"response":   randomChoice(rng, harnessResponses),
+		"status":     status,
+		"error_code": errorCode,
+		"cost_usd":   mathRound(rng.Float64()*2.5, 6),
+	}
+}
+
+var harnessPrompts = []string{
+	"Analyze the failed CI pipeline and suggest a fix.",
+	"Inspect the deployment logs and produce a remediation plan.",
+	"Review the pull request and identify risky changes.",
+	"Summarize the incident timeline from tool results.",
+	"Find the root cause of the Kubernetes rollout failure.",
+}
+
+var harnessResponses = []string{
+	"The failure is caused by a missing environment variable in the deploy step.",
+	"The rollout failed because the readiness probe timed out after the new image was deployed.",
+	"The code path introduces a nil pointer risk when the configuration payload is empty.",
+	"The incident started after the database connection pool reached its configured limit.",
+	"The safest remediation is to roll back the last deployment and rerun the pipeline.",
+}
+
+func mathRound(value float64, scale int) float64 {
+	multiplier := 1.0
+	for idx := 0; idx < scale; idx++ {
+		multiplier *= 10
+	}
+	return float64(int(value*multiplier+0.5)) / multiplier
 }
 
 func generateNginxAccessLog(rng *rand.Rand, baseTime time.Time) string {
@@ -256,7 +339,7 @@ func marshalLogJSON(payload any) string {
 
 func IsJSONLogType(logType string) bool {
 	switch strings.ToLower(strings.TrimSpace(logType)) {
-	case "json_log", "json_log_large", "cloudwatch_json", "k8s_json":
+	case "json_log", "json_log_large", "harness_agent_json", "cloudwatch_json", "k8s_json":
 		return true
 	default:
 		return false

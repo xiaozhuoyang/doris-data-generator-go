@@ -64,6 +64,9 @@ func runS3StreamLoadImport(options Options) error {
 	if options.GroupCommit {
 		fmt.Println("Group commit: enabled")
 	}
+	if len(options.StreamLoadHeaders) > 0 {
+		fmt.Printf("Stream Load headers: %s\n", strings.Join(options.StreamLoadHeaders, ", "))
+	}
 
 	objects, err := s3Client.ListParquetObjects(prefix)
 	if err != nil {
@@ -173,9 +176,15 @@ func runOneS3StreamLoad(job s3StreamLoadJob, s3Client *writer.S3Client, dorisWri
 	}
 	defer body.Close()
 
-	streamResult, err := dorisWriter.WriteReopenableReader(body, contentLength, "parquet", map[string]string{
-		"Content-Type": "application/octet-stream",
-	}, func() (io.ReadCloser, error) {
+	headers, err := parseStreamLoadHeaders(options.StreamLoadHeaders)
+	if err != nil {
+		result.durationMs = time.Since(start).Milliseconds()
+		result.message = err.Error()
+		return result
+	}
+	headers["Content-Type"] = "application/octet-stream"
+
+	streamResult, err := dorisWriter.WriteReopenableReader(body, contentLength, "parquet", headers, func() (io.ReadCloser, error) {
 		reopened, _, err := s3Client.OpenObjectBody(job.object.Key)
 		return reopened, err
 	})

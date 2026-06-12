@@ -10,6 +10,92 @@ type WeightedLogType struct {
 	Weight float64
 }
 
+type IDReuseConfig struct {
+	Enabled      bool
+	PoolSize     int
+	ReuseRatio   float64
+	HotRatio     float64
+	HotReuseRate float64
+	Format       string
+	Distribution string
+	PoolValues   []WeightedValue
+	PoolWeights  []float64
+	TimeSpan     *IDTimeSpanConfig
+	ActiveHours  *IDActiveHoursConfig
+	RepeatDist   *IDRepeatDistributionConfig
+	TraceGroup   *IDTraceGroupConfig
+}
+
+type IDTimeSpanConfig struct {
+	Enabled   bool
+	Min       string
+	Max       string
+	TimeField string
+	MinNanos  int64
+	MaxNanos  int64
+}
+
+type IDActiveHoursConfig struct {
+	Enabled    bool
+	Count      int64
+	CycleHours int64
+	TimeField  string
+}
+
+type IDRepeatBucket struct {
+	Count  int64
+	Weight float64
+}
+
+type IDRepeatDistributionConfig struct {
+	Enabled   bool
+	CycleRows int64
+	Buckets   []IDRepeatBucket
+}
+
+type IDTraceGroupBucket struct {
+	TracesPerID   int64
+	Weight        float64
+	Duration      string
+	DurationNanos int64
+}
+
+type IDTraceGroupConfig struct {
+	Enabled      bool
+	SourceField  string
+	TimeField    string
+	Format       string
+	CycleSources int64
+	Buckets      []IDTraceGroupBucket
+}
+
+type SizeBucket struct {
+	MinBytes int
+	MaxBytes int
+	Weight   float64
+}
+
+type LargeJSONConfig struct {
+	Enabled     bool
+	SizeBuckets []SizeBucket
+	Template    string
+}
+
+type LargeTextConfig struct {
+	Enabled     bool
+	SizeBuckets []SizeBucket
+	Template    string
+}
+
+type DailyTimeDistributionConfig struct {
+	Enabled      bool
+	PeakStart    string
+	PeakEnd      string
+	PeakRatio    float64
+	PeakStartSec int
+	PeakEndSec   int
+}
+
 type FieldConfig struct {
 	Type              string
 	TypeParams        map[string]int
@@ -28,6 +114,10 @@ type FieldConfig struct {
 	LogTypeValues     []string
 	LogTypeWeights    []float64
 	ChineseRatio      float64
+	IDReuse           *IDReuseConfig
+	LargeJSON         *LargeJSONConfig
+	LargeText         *LargeTextConfig
+	DailyTimeDist     *DailyTimeDistributionConfig
 }
 
 func NewFieldConfig(fieldType string) FieldConfig {

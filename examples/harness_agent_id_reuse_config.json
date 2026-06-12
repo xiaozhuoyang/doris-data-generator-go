@@ -1,0 +1,110 @@
+{
+  "datetime_range": ["2026-06-01 00:00:00", "2026-06-07 23:59:59"],
+  "partition_by_date": "_ctime_",
+  "low_cardinality": {
+    "_namespace_": true,
+    "app": true,
+    "log_level": true,
+    "event_type": true,
+    "provider": true,
+    "model": true,
+    "agent_name": true,
+    "status": true
+  },
+  "fields": {
+    "trace_id": {
+      "id_reuse": {
+        "enabled": true,
+        "pool_size": 100000,
+        "reuse_ratio": 0.35,
+        "hot_ratio": 0.01,
+        "hot_reuse_rate": 0.8,
+        "format": "hex32",
+        "distribution": "hot"
+      }
+    },
+    "chat_id": {
+      "id_reuse": {
+        "enabled": true,
+        "pool_size": 50000,
+        "reuse_ratio": 0.55,
+        "hot_ratio": 0.02,
+        "hot_reuse_rate": 0.85,
+        "format": "chat_%d",
+        "distribution": "hot"
+      }
+    },
+    "msg": {
+      "log_types": [["json_log_large", 1.0]],
+      "chinese_ratio": 0.05
+    },
+    "_namespace_": {
+      "values": [
+        ["harness-prod", 0.7],
+        ["harness-stage", 0.2],
+        ["harness-dev", 0.1]
+      ]
+    },
+    "app": {
+      "values": [
+        ["harness-agent", 0.5],
+        ["llm-gateway", 0.2],
+        ["pipeline-orchestrator", 0.15],
+        ["tool-executor", 0.1],
+        ["rag-service", 0.05]
+      ]
+    },
+    "log_level": {
+      "values": [
+        ["INFO", 0.82],
+        ["WARN", 0.12],
+        ["ERROR", 0.05],
+        ["DEBUG", 0.01]
+      ]
+    },
+    "event_type": {
+      "values": [
+        ["llm_request", 0.22],
+        ["llm_response", 0.22],
+        ["tool_call", 0.18],
+        ["tool_result", 0.18],
+        ["agent_step", 0.1],
+        ["retrieval", 0.04],
+        ["guardrail_check", 0.03],
+        ["agent_error", 0.03]
+      ]
+    },
+    "provider": {
+      "values": [
+        ["openai", 0.45],
+        ["anthropic", 0.25],
+        ["azure_openai", 0.2],
+        ["bedrock", 0.1]
+      ]
+    },
+    "model": {
+      "values": [
+        ["gpt-4o", 0.35],
+        ["gpt-4.1", 0.25],
+        ["claude-3-5-sonnet", 0.25],
+        ["llama-3.1-70b", 0.15]
+      ]
+    },
+    "agent_name": {
+      "values": [
+        ["pipeline-remediation-agent", 0.35],
+        ["code-review-agent", 0.25],
+        ["incident-summary-agent", 0.2],
+        ["deploy-risk-agent", 0.2]
+      ]
+    },
+    "status": {
+      "values": [
+        ["success", 0.88],
+        ["retry", 0.06],
+        ["failed", 0.04],
+        ["timeout", 0.02]
+      ]
+    }
+  }
+}

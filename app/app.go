@@ -91,12 +91,45 @@ type Options struct {
 	DorisBatchSize       int
 	StreamLoadParallel   int
 	OrderedStreamLoad    bool
+	StreamLoadHeaders    []string
 	GroupCommit          bool
 	NoUpload             bool
 	NoParquet            bool
 	Cleanup              bool
 	Debug                bool
 	Limit                int
+	Columns              string
+}
+
+type stringListFlag []string
+
+func (f *stringListFlag) String() string {
+	if f == nil {
+		return ""
+	}
+	return strings.Join(*f, ",")
+}
+
+func (f *stringListFlag) Set(value string) error {
+	*f = append(*f, value)
+	return nil
+}
+
+func parseStreamLoadHeaders(raw []string) (map[string]string, error) {
+	headers := make(map[string]string, len(raw))
+	for _, item := range raw {
+		pair := strings.SplitN(item, "=", 2)
+		if len(pair) != 2 {
+			return nil, fmt.Errorf("--stream-load-header must be key=value, got %q", item)
+		}
+		key := strings.TrimSpace(pair[0])
+		value := strings.TrimSpace(pair[1])
+		if key == "" {
+			return nil, fmt.Errorf("--stream-load-header key must not be empty")
+		}
+		headers[key] = value
+	}
+	return headers, nil
 }
 
 func Run(args []string) error {
@@ -332,7 +365,7 @@ func runChunkedParquetOutput(
 					}
 				}
 				if dorisWriter != nil {
-					if err := writeToDorisInBatches(dorisWriter, task.rows, options.DorisBatchSize, options.Debug); err != nil {
+					if err := writeToDorisInBatches(dorisWriter, task.rows, options.DorisBatchSize, options.StreamLoadHeaders, options.Debug); err != nil {
 						sendPipelineError(errCh, err)
 						return
 					}
@@ -614,18 +647,23 @@ func parseArgs(args []string) (Options, error) {
 	fs.IntVar(&options.DorisBatchSize, "doris-batch-size", 10000, "Doris stream load batch size")
 	fs.IntVar(&options.StreamLoadParallel, "stream-load-parallel", 0, "Number of Doris Stream Load workers (default: parallel)")
 	fs.BoolVar(&options.OrderedStreamLoad, "ordered-stream-load", false, "Run Stream Load in file/batch order for time-series imports")
+	fs.Var((*stringListFlag)(&options.StreamLoadHeaders), "stream-load-header", "Extra Doris Stream Load header as key=value; can be repeated")
 	fs.BoolVar(&options.GroupCommit, "group-commit", false, "Enable Doris group commit")
 	fs.BoolVar(&options.NoUpload, "no-upload", false, "Disable upload even if configured")
 	fs.BoolVar(&options.NoParquet, "no-parquet", false, "Skip parquet generation")
 	fs.BoolVar(&options.Cleanup, "cleanup", false, "Delete local files after upload")
 	fs.BoolVar(&options.Debug, "debug", false, "Print Stream Load responses")
 	fs.IntVar(&options.Limit, "limit", 10, "Maximum rows to preview")
+	fs.StringVar(&options.Columns, "columns", "", "Comma-separated column names for --s3-preview output")
 
 	if err := fs.Parse(args); err != nil {
 		return options, err
 	}
 	if options.Version {
 		return options, nil
+	}
+	if _, err := parseStreamLoadHeaders(options.StreamLoadHeaders); err != nil {
+		return options, err
 	}
 
 	if isCopyMode(options) {
@@ -953,6 +991,537 @@ func applyFieldOverrides(fieldConfig *config.FieldConfig, rawField map[string]an
 	if value, ok := rawField["chinese_ratio"]; ok {
 		fieldConfig.ChineseRatio = floatValue(value)
 	}
+	if value, ok := rawField["id_reuse"]; ok {
+		if reuse, ok := value.(map[string]any); ok {
+			fieldConfig.IDReuse = parseIDReuseConfig(reuse)
+		}
+	}
+	if value, ok := rawField["large_json"]; ok {
+		if largeJSON, ok := value.(map[string]any); ok {
+			fieldConfig.LargeJSON = parseLargeJSONConfig(largeJSON)
+		}
+	}
+	if value, ok := rawField["large_text"]; ok {
+		if largeText, ok := value.(map[string]any); ok {
+			fieldConfig.LargeText = parseLargeTextConfig(largeText)
+		}
+	}
+	if value, ok := rawField["daily_time_distribution"]; ok {
+		if distribution, ok := value.(map[string]any); ok {
+			fieldConfig.DailyTimeDist = parseDailyTimeDistributionConfig(distribution)
+		}
+	}
+}
+
+func parseIDReuseConfig(raw map[string]any) *config.IDReuseConfig {
+	reuse := &config.IDReuseConfig{
+		Enabled:      true,
+		PoolSize:     10000,
+		ReuseRatio:   0.3,
+		HotRatio:     0.01,
+		HotReuseRate: 0.8,
+		Format:       "hex32",
+		Distribution: "hot",
+	}
+	if value, ok := raw["enabled"]; ok {
+		reuse.Enabled = boolValue(value)
+	}
+	if value, ok := raw["pool_size"]; ok {
+		reuse.PoolSize = int(floatValue(value))
+	}
+	if value, ok := raw["reuse_ratio"]; ok {
+		reuse.ReuseRatio = floatValue(value)
+	}
+	if value, ok := raw["hot_ratio"]; ok {
+		reuse.HotRatio = floatValue(value)
+	}
+	if value, ok := raw["hot_reuse_rate"]; ok {
+		reuse.HotReuseRate = floatValue(value)
+	}
+	if value, ok := raw["format"]; ok {
+		reuse.Format = stringValue(value)
+	}
+	if value, ok := raw["distribution"]; ok {
+		reuse.Distribution = strings.ToLower(stringValue(value))
+	}
+	if value, ok := raw["values"]; ok {
+		reuse.PoolValues = parseWeightedValues(value)
+		reuse.PoolWeights = make([]float64, 0, len(reuse.PoolValues))
+		for _, item := range reuse.PoolValues {
+			reuse.PoolWeights = append(reuse.PoolWeights, item.Weight)
+		}
+	}
+	if value, ok := raw["time_span"]; ok {
+		if timeSpan, ok := value.(map[string]any); ok {
+			reuse.TimeSpan = parseIDTimeSpanConfig(timeSpan)
+		}
+	}
+	if value, ok := raw["active_hours"]; ok {
+		if activeHours, ok := value.(map[string]any); ok {
+			reuse.ActiveHours = parseIDActiveHoursConfig(activeHours)
+		}
+	}
+	if value, ok := raw["repeat_distribution"]; ok {
+		if distribution, ok := value.(map[string]any); ok {
+			reuse.RepeatDist = parseIDRepeatDistributionConfig(distribution)
+		}
+	}
+	if value, ok := raw["trace_group"]; ok {
+		if group, ok := value.(map[string]any); ok {
+			reuse.TraceGroup = parseIDTraceGroupConfig(group)
+		}
+	}
+	if reuse.PoolSize <= 0 {
+		reuse.PoolSize = 10000
+	}
+	reuse.ReuseRatio = clampRatio(reuse.ReuseRatio)
+	reuse.HotRatio = clampRatio(reuse.HotRatio)
+	reuse.HotReuseRate = clampRatio(reuse.HotReuseRate)
+	if reuse.Format == "" {
+		reuse.Format = "hex32"
+	}
+	if reuse.Distribution == "" {
+		reuse.Distribution = "hot"
+	}
+	return reuse
+}
+
+func parseIDTraceGroupConfig(raw map[string]any) *config.IDTraceGroupConfig {
+	group := &config.IDTraceGroupConfig{
+		Enabled:      true,
+		SourceField:  "trace_id",
+		TimeField:    "event_time",
+		Format:       "chat_%d",
+		CycleSources: 100000,
+	}
+	if value, ok := raw["enabled"]; ok {
+		group.Enabled = boolValue(value)
+	}
+	if value, ok := raw["source_field"]; ok {
+		group.SourceField = stringValue(value)
+	}
+	if value, ok := raw["time_field"]; ok {
+		group.TimeField = stringValue(value)
+	}
+	if value, ok := raw["format"]; ok {
+		group.Format = stringValue(value)
+	}
+	if value, ok := raw["cycle_sources"]; ok {
+		group.CycleSources = int64(floatValue(value))
+	}
+	if value, ok := raw["buckets"]; ok {
+		group.Buckets = parseIDTraceGroupBuckets(value)
+	}
+	if group.SourceField == "" {
+		group.SourceField = "trace_id"
+	}
+	if group.TimeField == "" {
+		group.TimeField = "event_time"
+	}
+	if group.Format == "" {
+		group.Format = "chat_%d"
+	}
+	if group.CycleSources <= 0 {
+		group.CycleSources = defaultTraceGroupCycleSources(group.Buckets)
+	}
+	return group
+}
+
+func parseIDTraceGroupBuckets(value any) []config.IDTraceGroupBucket {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	buckets := make([]config.IDTraceGroupBucket, 0, len(items))
+	for _, item := range items {
+		bucketMap, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		tracesPerID := int64(floatValue(bucketMap["traces_per_chat"]))
+		if tracesPerID <= 0 {
+			tracesPerID = int64(floatValue(bucketMap["traces_per_id"]))
+		}
+		if tracesPerID <= 0 {
+			tracesPerID = int64(floatValue(bucketMap["count"]))
+		}
+		weight := floatValue(bucketMap["weight"])
+		durationText := stringValue(bucketMap["duration"])
+		duration := parseDurationOrDefault(durationText, 24*time.Hour)
+		if tracesPerID > 0 && weight > 0 && duration > 0 {
+			buckets = append(buckets, config.IDTraceGroupBucket{
+				TracesPerID:   tracesPerID,
+				Weight:        weight,
+				Duration:      durationText,
+				DurationNanos: int64(duration),
+			})
+		}
+	}
+	return buckets
+}
+
+func defaultTraceGroupCycleSources(buckets []config.IDTraceGroupBucket) int64 {
+	maxCount := int64(0)
+	for _, bucket := range buckets {
+		if bucket.TracesPerID > maxCount {
+			maxCount = bucket.TracesPerID
+		}
+	}
+	if maxCount <= 0 {
+		return 0
+	}
+	return maxCount * 100
+}
+
+func parseIDRepeatDistributionConfig(raw map[string]any) *config.IDRepeatDistributionConfig {
+	distribution := &config.IDRepeatDistributionConfig{
+		Enabled:   true,
+		CycleRows: 0,
+	}
+	if value, ok := raw["enabled"]; ok {
+		distribution.Enabled = boolValue(value)
+	}
+	if value, ok := raw["cycle_rows"]; ok {
+		distribution.CycleRows = int64(floatValue(value))
+	}
+	if value, ok := raw["buckets"]; ok {
+		distribution.Buckets = parseIDRepeatBuckets(value)
+	}
+	if distribution.CycleRows <= 0 {
+		distribution.CycleRows = defaultRepeatCycleRows(distribution.Buckets)
+	}
+	return distribution
+}
+
+func parseIDRepeatBuckets(value any) []config.IDRepeatBucket {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	buckets := make([]config.IDRepeatBucket, 0, len(items))
+	for _, item := range items {
+		switch typed := item.(type) {
+		case map[string]any:
+			count := int64(floatValue(typed["count"]))
+			weight := floatValue(typed["weight"])
+			if count > 0 && weight > 0 {
+				buckets = append(buckets, config.IDRepeatBucket{Count: count, Weight: weight})
+			}
+		case []any:
+			if len(typed) < 2 {
+				continue
+			}
+			count := int64(floatValue(typed[0]))
+			weight := floatValue(typed[1])
+			if count > 0 && weight > 0 {
+				buckets = append(buckets, config.IDRepeatBucket{Count: count, Weight: weight})
+			}
+		}
+	}
+	return buckets
+}
+
+func defaultRepeatCycleRows(buckets []config.IDRepeatBucket) int64 {
+	maxCount := int64(0)
+	for _, bucket := range buckets {
+		if bucket.Count > maxCount {
+			maxCount = bucket.Count
+		}
+	}
+	if maxCount <= 0 {
+		return 0
+	}
+	return maxCount * 10
+}
+
+func parseIDTimeSpanConfig(raw map[string]any) *config.IDTimeSpanConfig {
+	span := &config.IDTimeSpanConfig{
+		Enabled:   true,
+		Min:       "24h",
+		Max:       "48h",
+		TimeField: "event_time",
+	}
+	if value, ok := raw["enabled"]; ok {
+		span.Enabled = boolValue(value)
+	}
+	if value, ok := raw["min"]; ok {
+		span.Min = stringValue(value)
+	}
+	if value, ok := raw["max"]; ok {
+		span.Max = stringValue(value)
+	}
+	if value, ok := raw["time_field"]; ok {
+		span.TimeField = stringValue(value)
+	}
+	minDuration := parseDurationOrDefault(span.Min, 24*time.Hour)
+	maxDuration := parseDurationOrDefault(span.Max, minDuration)
+	if maxDuration < minDuration {
+		maxDuration = minDuration
+	}
+	span.MinNanos = int64(minDuration)
+	span.MaxNanos = int64(maxDuration)
+	if span.TimeField == "" {
+		span.TimeField = "event_time"
+	}
+	return span
+}
+
+func parseIDActiveHoursConfig(raw map[string]any) *config.IDActiveHoursConfig {
+	activeHours := &config.IDActiveHoursConfig{
+		Enabled:    true,
+		Count:      8,
+		CycleHours: 168,
+		TimeField:  "event_time",
+	}
+	if value, ok := raw["enabled"]; ok {
+		activeHours.Enabled = boolValue(value)
+	}
+	if value, ok := raw["count"]; ok {
+		activeHours.Count = int64(floatValue(value))
+	}
+	if value, ok := raw["cycle_hours"]; ok {
+		activeHours.CycleHours = int64(floatValue(value))
+	}
+	if value, ok := raw["time_field"]; ok {
+		activeHours.TimeField = stringValue(value)
+	}
+	if activeHours.Count <= 0 {
+		activeHours.Count = 8
+	}
+	if activeHours.CycleHours <= 0 {
+		activeHours.CycleHours = 168
+	}
+	if activeHours.CycleHours < activeHours.Count {
+		activeHours.CycleHours = activeHours.Count
+	}
+	if activeHours.TimeField == "" {
+		activeHours.TimeField = "event_time"
+	}
+	return activeHours
+}
+
+func parseDurationOrDefault(value string, fallback time.Duration) time.Duration {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(trimmed)
+	if err == nil {
+		return parsed
+	}
+	if strings.HasSuffix(trimmed, "d") {
+		days, err := strconv.ParseFloat(strings.TrimSuffix(trimmed, "d"), 64)
+		if err == nil {
+			return time.Duration(days * float64(24*time.Hour))
+		}
+	}
+	return fallback
+}
+
+func parseLargeJSONConfig(raw map[string]any) *config.LargeJSONConfig {
+	largeJSON := &config.LargeJSONConfig{
+		Enabled:  true,
+		Template: "agent_observation",
+		SizeBuckets: []config.SizeBucket{
+			{MinBytes: 10 * 1024, MaxBytes: 64 * 1024, Weight: 1},
+		},
+	}
+	if value, ok := raw["enabled"]; ok {
+		largeJSON.Enabled = boolValue(value)
+	}
+	if value, ok := raw["template"]; ok {
+		largeJSON.Template = stringValue(value)
+	}
+	if value, ok := raw["size_buckets"]; ok {
+		if buckets := parseSizeBuckets(value); len(buckets) > 0 {
+			largeJSON.SizeBuckets = buckets
+		}
+	}
+	return largeJSON
+}
+
+func parseLargeTextConfig(raw map[string]any) *config.LargeTextConfig {
+	largeText := &config.LargeTextConfig{
+		Enabled:  true,
+		Template: "agent_log",
+		SizeBuckets: []config.SizeBucket{
+			{MinBytes: 10 * 1024, MaxBytes: 64 * 1024, Weight: 1},
+		},
+	}
+	if value, ok := raw["enabled"]; ok {
+		largeText.Enabled = boolValue(value)
+	}
+	if value, ok := raw["template"]; ok {
+		largeText.Template = stringValue(value)
+	}
+	if value, ok := raw["size_buckets"]; ok {
+		if buckets := parseSizeBuckets(value); len(buckets) > 0 {
+			largeText.SizeBuckets = buckets
+		}
+	}
+	return largeText
+}
+
+func parseDailyTimeDistributionConfig(raw map[string]any) *config.DailyTimeDistributionConfig {
+	distribution := &config.DailyTimeDistributionConfig{
+		Enabled:   true,
+		PeakStart: "08:00:00",
+		PeakEnd:   "16:00:00",
+		PeakRatio: 0.8,
+	}
+	if value, ok := raw["enabled"]; ok {
+		distribution.Enabled = boolValue(value)
+	}
+	if value, ok := raw["peak_start"]; ok {
+		distribution.PeakStart = stringValue(value)
+	} else if value, ok := raw["start"]; ok {
+		distribution.PeakStart = stringValue(value)
+	}
+	if value, ok := raw["peak_end"]; ok {
+		distribution.PeakEnd = stringValue(value)
+	} else if value, ok := raw["end"]; ok {
+		distribution.PeakEnd = stringValue(value)
+	}
+	if value, ok := raw["peak_ratio"]; ok {
+		distribution.PeakRatio = floatValue(value)
+	} else if value, ok := raw["ratio"]; ok {
+		distribution.PeakRatio = floatValue(value)
+	}
+	distribution.PeakRatio = clampRatio(distribution.PeakRatio)
+	distribution.PeakStartSec = parseTimeOfDaySeconds(distribution.PeakStart, 8*3600)
+	distribution.PeakEndSec = parseTimeOfDaySeconds(distribution.PeakEnd, 16*3600)
+	if distribution.PeakEndSec <= distribution.PeakStartSec {
+		distribution.PeakStartSec = 8 * 3600
+		distribution.PeakEndSec = 16 * 3600
+	}
+	return distribution
+}
+
+func parseTimeOfDaySeconds(value string, fallback int) int {
+	parts := strings.Split(strings.TrimSpace(value), ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return fallback
+	}
+	hour, err := strconv.Atoi(parts[0])
+	if err != nil {
+		return fallback
+	}
+	minute, err := strconv.Atoi(parts[1])
+	if err != nil {
+		return fallback
+	}
+	second := 0
+	if len(parts) == 3 {
+		parsed, err := strconv.Atoi(parts[2])
+		if err != nil {
+			return fallback
+		}
+		second = parsed
+	}
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 {
+		return fallback
+	}
+	return hour*3600 + minute*60 + second
+}
+
+func parseSizeBuckets(value any) []config.SizeBucket {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	buckets := make([]config.SizeBucket, 0, len(items))
+	for _, item := range items {
+		switch bucket := item.(type) {
+		case map[string]any:
+			minBytes := parseSizeOrDefault(bucket["min"], 0)
+			maxBytes := parseSizeOrDefault(bucket["max"], minBytes)
+			weight := floatValue(bucket["weight"])
+			if weight == 0 {
+				weight = 1
+			}
+			if maxBytes < minBytes {
+				maxBytes = minBytes
+			}
+			if maxBytes > 0 {
+				buckets = append(buckets, config.SizeBucket{MinBytes: minBytes, MaxBytes: maxBytes, Weight: weight})
+			}
+		case []any:
+			if len(bucket) < 3 {
+				continue
+			}
+			minBytes := parseSizeOrDefault(bucket[0], 0)
+			maxBytes := parseSizeOrDefault(bucket[1], minBytes)
+			weight := floatValue(bucket[2])
+			if weight == 0 {
+				weight = 1
+			}
+			if maxBytes < minBytes {
+				maxBytes = minBytes
+			}
+			if maxBytes > 0 {
+				buckets = append(buckets, config.SizeBucket{MinBytes: minBytes, MaxBytes: maxBytes, Weight: weight})
+			}
+		}
+	}
+	return buckets
+}
+
+func parseSizeOrDefault(value any, fallback int) int {
+	switch v := value.(type) {
+	case string:
+		parsed, err := parseFileSize(v)
+		if err != nil {
+			return fallback
+		}
+		return parsed
+	case float64, float32, int, int64, json.Number:
+		return int(floatValue(v))
+	default:
+		return fallback
+	}
+}
+
+func parseWeightedValues(value any) []config.WeightedValue {
+	items, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	values := make([]config.WeightedValue, 0, len(items))
+	for _, item := range items {
+		switch typed := item.(type) {
+		case []any:
+			if len(typed) != 2 {
+				continue
+			}
+			values = append(values, config.WeightedValue{Value: typed[0], Weight: floatValue(typed[1])})
+		case map[string]any:
+			value := typed["value"]
+			if value == nil {
+				value = typed["id"]
+			}
+			if value == nil {
+				continue
+			}
+			weight := floatValue(typed["weight"])
+			if weight == 0 {
+				weight = 1
+			}
+			values = append(values, config.WeightedValue{Value: value, Weight: weight})
+		default:
+			values = append(values, config.WeightedValue{Value: typed, Weight: 1})
+		}
+	}
+	return values
+}
+
+func clampRatio(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
+	return value
 }
 
 func planPartitions(options Options, generatorConfig config.GeneratorConfig, columns []config.Column) (int, int, [][]string, error) {
@@ -1107,13 +1676,17 @@ func estimateRowSize(columns []config.Column) int {
 	return int(float64(total) * 1.2)
 }
 
-func writeToDorisInBatches(dorisWriter *writer.DorisWriter, rows []map[string]any, batchSize int, debug bool) error {
+func writeToDorisInBatches(dorisWriter *writer.DorisWriter, rows []map[string]any, batchSize int, rawHeaders []string, debug bool) error {
 	if batchSize <= 0 {
 		batchSize = 10000
 	}
+	headers, err := parseStreamLoadHeaders(rawHeaders)
+	if err != nil {
+		return err
+	}
 	for start := 0; start < len(rows); start += batchSize {
 		end := minInt(len(rows), start+batchSize)
-		result, err := dorisWriter.WriteBatch(stripInternalFields(rows[start:end]))
+		result, err := dorisWriter.WriteBatchWithHeaders(stripInternalFields(rows[start:end]), headers)
 		if err != nil {
 			return err
 		}

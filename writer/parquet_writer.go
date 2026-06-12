@@ -145,6 +145,8 @@ func parquetFieldTypeAndTag(column config.Column) (reflect.Type, []string) {
 		return reflect.TypeOf(int32(0)), []string{"date"}
 	case "DATETIME", "TIMESTAMP":
 		return reflect.TypeOf(int64(0)), []string{"timestamp(microsecond:local)"}
+	case "VARCHAR", "CHAR", "STRING", "VARIANT":
+		return reflect.TypeOf(""), nil
 	default:
 		return reflect.TypeOf(""), nil
 	}

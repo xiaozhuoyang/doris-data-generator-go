@@ -39,8 +39,13 @@ func runS3Preview(options Options) error {
 	schema := reader.Schema()
 	columns := schema.Columns()
 	converters := parquetColumnConverters(schema, columns)
+	selectedColumns := parsePreviewColumns(options.Columns)
 	limit := minInt(options.Limit, int(reader.NumRows()))
-	fmt.Printf("Previewing s3://%s/%s rows=%d limit=%d\n", bucket, objectKey, reader.NumRows(), limit)
+	if len(selectedColumns) > 0 {
+		fmt.Printf("Previewing s3://%s/%s rows=%d limit=%d columns=%s\n", bucket, objectKey, reader.NumRows(), limit, strings.Join(selectedColumns, ","))
+	} else {
+		fmt.Printf("Previewing s3://%s/%s rows=%d limit=%d\n", bucket, objectKey, reader.NumRows(), limit)
+	}
 
 	rows := make([]parquet.Row, 1)
 	printed := 0
@@ -48,6 +53,7 @@ func runS3Preview(options Options) error {
 		n, err := reader.ReadRows(rows)
 		if n > 0 {
 			record := parquetRowToMap(rows[0], columns, converters)
+			record = filterPreviewRecord(record, selectedColumns)
 			encoded, marshalErr := json.Marshal(record)
 			if marshalErr != nil {
 				return marshalErr
@@ -66,6 +72,37 @@ func runS3Preview(options Options) error {
 		}
 	}
 	return nil
+}
+
+func parsePreviewColumns(value string) []string {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	parts := strings.Split(value, ",")
+	columns := make([]string, 0, len(parts))
+	for _, part := range parts {
+		column := strings.TrimSpace(part)
+		if column != "" {
+			columns = append(columns, column)
+		}
+	}
+	return columns
+}
+
+func filterPreviewRecord(record map[string]any, columns []string) map[string]any {
+	if len(columns) == 0 {
+		return record
+	}
+	filtered := make(map[string]any, len(columns))
+	for _, column := range columns {
+		value, ok := record[column]
+		if ok {
+			filtered[column] = value
+			continue
+		}
+		filtered[column] = nil
+	}
+	return filtered
 }
 
 func parseS3PreviewObject(defaultBucket, value string) (string, string, error) {

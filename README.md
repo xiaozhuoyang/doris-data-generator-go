@@ -181,6 +181,7 @@ Use `--no-parquet` together with Doris connection options to generate data and s
   --doris-table ali_virginia_prod_01_17 \
   --doris-user root \
   --doris-password "$DORIS_PASSWORD" \
+  --stream-load-header load_to_single_tablet=true \
   --group-commit \
   --no-parquet
 ```
@@ -194,6 +195,7 @@ Parameter guidance:
 - `--pipeline-buffer` controls how many generated batches can wait in memory per worker group.
 - `--doris-port` is the Doris FE HTTP port, usually `8030`, not the MySQL port `9030`.
 - `--group-commit` enables Doris group commit with `group_commit=async_mode`.
+- `--stream-load-header key=value` adds an extra Doris Stream Load header. It can be repeated, for example `--stream-load-header load_to_single_tablet=true`.
 - `--debug` prints Stream Load HTTP status and response body for each batch.
 
 ## TVF Import From OSS/S3
@@ -276,6 +278,7 @@ Notes:
 - `--tvf-log-type` can be reused as a file suffix filter, for example `json_log_large` matches `*.json_log_large.parquet`.
 - `--oss-*` parameters are kept for compatibility; in this mode they mean S3-compatible bucket, prefix, endpoint, access key, and secret key.
 - `--s3-region` is required for AWS Signature V4 signing. For MinIO or other S3-compatible services, use the region configured by that service, often `us-east-1`.
+- `--stream-load-header key=value` also applies to `--s3-import`, for example `--stream-load-header load_to_single_tablet=true`.
 - Do not pass `--group-commit` unless you explicitly want `group_commit=async_mode`.
 
 ## Preview S3 Parquet Rows

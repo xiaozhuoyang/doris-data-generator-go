@@ -40,6 +40,10 @@ func TestBuildFieldConfigs(t *testing.T) {
 	columns := []config.Column{
 		{Name: "status", Type: "VARCHAR", TypeParams: map[string]int{"length": 16}},
 		{Name: "created_at", Type: "DATETIME"},
+		{Name: "event_time", Type: "DATETIME"},
+		{Name: "trace_id", Type: "VARCHAR", TypeParams: map[string]int{"length": 64}},
+		{Name: "chat_id", Type: "VARCHAR", TypeParams: map[string]int{"length": 64}},
+		{Name: "input", Type: "STRING"},
 	}
 	configJSON := map[string]any{
 		"datetime_range": []any{"2026-01-01", "2026-01-31"},
@@ -48,6 +52,69 @@ func TestBuildFieldConfigs(t *testing.T) {
 				"values": []any{
 					[]any{"active", 0.8},
 					[]any{"inactive", 0.2},
+				},
+			},
+			"trace_id": map[string]any{
+				"id_reuse": map[string]any{
+					"enabled":        true,
+					"pool_size":      float64(1000),
+					"reuse_ratio":    float64(0.4),
+					"hot_ratio":      float64(0.05),
+					"hot_reuse_rate": float64(0.9),
+					"format":         "hex32",
+					"distribution":   "hot",
+					"values": []any{
+						[]any{"trace_hot_a", float64(10)},
+						[]any{"trace_hot_b", float64(5)},
+					},
+					"time_span": map[string]any{
+						"enabled":    true,
+						"min":        "24h",
+						"max":        "48h",
+						"time_field": "event_time",
+					},
+					"repeat_distribution": map[string]any{
+						"enabled":    true,
+						"cycle_rows": float64(1000000),
+						"buckets": []any{
+							map[string]any{"count": float64(100), "weight": float64(20)},
+							map[string]any{"count": float64(1000), "weight": float64(30)},
+						},
+					},
+				},
+			},
+			"chat_id": map[string]any{
+				"id_reuse": map[string]any{
+					"enabled":   true,
+					"pool_size": float64(1000),
+					"format":    "chat_%d",
+					"trace_group": map[string]any{
+						"enabled":       true,
+						"source_field":  "trace_id",
+						"time_field":    "event_time",
+						"format":        "chat_%d",
+						"cycle_sources": float64(1000),
+						"buckets": []any{
+							map[string]any{"traces_per_chat": float64(10), "weight": float64(30), "duration": "2h"},
+							map[string]any{"traces_per_chat": float64(20), "weight": float64(70), "duration": "4h"},
+						},
+					},
+				},
+			},
+			"input": map[string]any{
+				"large_text": map[string]any{
+					"enabled": true,
+					"size_buckets": []any{
+						map[string]any{"min": "10KB", "max": "20KB", "weight": float64(1)},
+					},
+				},
+			},
+			"event_time": map[string]any{
+				"daily_time_distribution": map[string]any{
+					"enabled":    true,
+					"peak_start": "08:00:00",
+					"peak_end":   "16:00:00",
+					"peak_ratio": float64(0.8),
 				},
 			},
 		},
@@ -59,6 +126,30 @@ func TestBuildFieldConfigs(t *testing.T) {
 	}
 	if len(fieldConfigs["created_at"].DateRange) != 2 {
 		t.Fatalf("expected inherited datetime range, got %#v", fieldConfigs["created_at"].DateRange)
+	}
+	if fieldConfigs["trace_id"].IDReuse == nil || fieldConfigs["trace_id"].IDReuse.PoolSize != 1000 {
+		t.Fatalf("expected id_reuse config, got %#v", fieldConfigs["trace_id"].IDReuse)
+	}
+	if len(fieldConfigs["trace_id"].IDReuse.PoolValues) != 2 {
+		t.Fatalf("expected id_reuse weighted values, got %#v", fieldConfigs["trace_id"].IDReuse.PoolValues)
+	}
+	if fieldConfigs["trace_id"].IDReuse.TimeSpan == nil || fieldConfigs["trace_id"].IDReuse.TimeSpan.MinNanos != int64(24*time.Hour) {
+		t.Fatalf("expected id_reuse time_span config, got %#v", fieldConfigs["trace_id"].IDReuse.TimeSpan)
+	}
+	if fieldConfigs["trace_id"].IDReuse.RepeatDist == nil || len(fieldConfigs["trace_id"].IDReuse.RepeatDist.Buckets) != 2 {
+		t.Fatalf("expected id_reuse repeat distribution, got %#v", fieldConfigs["trace_id"].IDReuse.RepeatDist)
+	}
+	if fieldConfigs["chat_id"].IDReuse == nil || fieldConfigs["chat_id"].IDReuse.TraceGroup == nil || len(fieldConfigs["chat_id"].IDReuse.TraceGroup.Buckets) != 2 {
+		t.Fatalf("expected id_reuse trace group, got %#v", fieldConfigs["chat_id"].IDReuse)
+	}
+	if fieldConfigs["chat_id"].IDReuse.TraceGroup.Buckets[0].DurationNanos != int64(2*time.Hour) {
+		t.Fatalf("expected trace group duration parse, got %#v", fieldConfigs["chat_id"].IDReuse.TraceGroup.Buckets[0])
+	}
+	if fieldConfigs["input"].LargeText == nil || len(fieldConfigs["input"].LargeText.SizeBuckets) != 1 {
+		t.Fatalf("expected large_text size buckets, got %#v", fieldConfigs["input"].LargeText)
+	}
+	if fieldConfigs["event_time"].DailyTimeDist == nil || fieldConfigs["event_time"].DailyTimeDist.PeakStartSec != 8*3600 {
+		t.Fatalf("expected daily time distribution, got %#v", fieldConfigs["event_time"].DailyTimeDist)
 	}
 }
 
@@ -370,6 +461,42 @@ func TestParseArgsSupportsOrderedStreamLoad(t *testing.T) {
 	}
 }
 
+func TestParseArgsSupportsStreamLoadHeaders(t *testing.T) {
+	options, err := parseArgs([]string{
+		"--ddl", "CREATE TABLE t1 (id BIGINT)",
+		"--doris-host", "127.0.0.1",
+		"--doris-database", "db",
+		"--doris-table", "tbl",
+		"--no-parquet",
+		"--stream-load-header", "load_to_single_tablet=true",
+		"--stream-load-header", "timeout=3600",
+	})
+	if err != nil {
+		t.Fatalf("parseArgs returned error: %v", err)
+	}
+	headers, err := parseStreamLoadHeaders(options.StreamLoadHeaders)
+	if err != nil {
+		t.Fatalf("parse stream load headers: %v", err)
+	}
+	if headers["load_to_single_tablet"] != "true" || headers["timeout"] != "3600" {
+		t.Fatalf("unexpected stream load headers: %#v", headers)
+	}
+}
+
+func TestParseArgsRejectsInvalidStreamLoadHeader(t *testing.T) {
+	_, err := parseArgs([]string{
+		"--ddl", "CREATE TABLE t1 (id BIGINT)",
+		"--doris-host", "127.0.0.1",
+		"--doris-database", "db",
+		"--doris-table", "tbl",
+		"--no-parquet",
+		"--stream-load-header", "load_to_single_tablet",
+	})
+	if err == nil {
+		t.Fatalf("expected invalid stream load header error")
+	}
+}
+
 func TestParseArgsSupportsS3Preview(t *testing.T) {
 	options, err := parseArgs([]string{
 		"--s3-preview",
@@ -380,12 +507,24 @@ func TestParseArgsSupportsS3Preview(t *testing.T) {
 		"--oss-sk", "sk",
 		"--s3-region", "us-east-1",
 		"--limit", "5",
+		"--columns", "chat_id,trace_id",
 	})
 	if err != nil {
 		t.Fatalf("parseArgs returned error: %v", err)
 	}
-	if !options.S3Preview || options.S3File == "" || options.Limit != 5 {
+	if !options.S3Preview || options.S3File == "" || options.Limit != 5 || options.Columns != "chat_id,trace_id" {
 		t.Fatalf("unexpected options: %#v", options)
+	}
+}
+
+func TestFilterPreviewRecord(t *testing.T) {
+	record := map[string]any{
+		"chat_id":  "chat_1",
+		"trace_id": "trace_1",
+	}
+	filtered := filterPreviewRecord(record, []string{"chat_id", "missing"})
+	if len(filtered) != 2 || filtered["chat_id"] != "chat_1" || filtered["missing"] != nil {
+		t.Fatalf("unexpected filtered record: %#v", filtered)
 	}
 }
 

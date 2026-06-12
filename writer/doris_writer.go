@@ -51,6 +51,10 @@ func NewDorisWriter(host string, port int, database, table, username, password s
 }
 
 func (w *DorisWriter) WriteBatch(data []map[string]any) (StreamLoadResult, error) {
+	return w.WriteBatchWithHeaders(data, nil)
+}
+
+func (w *DorisWriter) WriteBatchWithHeaders(data []map[string]any, headers map[string]string) (StreamLoadResult, error) {
 	if len(data) == 0 {
 		return StreamLoadResult{
 			HTTPStatusCode: http.StatusOK,
@@ -67,11 +71,15 @@ func (w *DorisWriter) WriteBatch(data []map[string]any) (StreamLoadResult, error
 	if err != nil {
 		return StreamLoadResult{}, fmt.Errorf("marshal stream load payload: %w", err)
 	}
-	return w.WriteReader(bytes.NewReader(body), int64(len(body)), "json", map[string]string{
+	requestHeaders := map[string]string{
 		"Content-Type":      "text/plain; charset=UTF-8",
 		"strip_outer_array": "true",
 		"column_separator":  ",",
-	})
+	}
+	for key, value := range headers {
+		requestHeaders[key] = value
+	}
+	return w.WriteReader(bytes.NewReader(body), int64(len(body)), "json", requestHeaders)
 }
 
 func (w *DorisWriter) WriteReader(body io.Reader, contentLength int64, format string, headers map[string]string) (StreamLoadResult, error) {

@@ -18,6 +18,8 @@ var typePatterns = map[string]*regexp.Regexp{
 	"TINYINT":   regexp.MustCompile(`(?i)\bTINYINT\b`),
 	"DECIMAL":   regexp.MustCompile(`(?i)\bDECIMAL\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)`),
 	"VARCHAR":   regexp.MustCompile(`(?i)\bVARCHAR\s*\(\s*(\d+)\s*\)`),
+	"STRING":    regexp.MustCompile(`(?i)\bSTRING\b`),
+	"VARIANT":   regexp.MustCompile(`(?i)\bVARIANT\b`),
 	"CHAR":      regexp.MustCompile(`(?i)\bCHAR\s*\(\s*(\d+)\s*\)`),
 	"DATETIME":  regexp.MustCompile(`(?i)\bDATETIME(?:\s*\(\s*(\d+)\s*\))?`),
 	"DATE":      regexp.MustCompile(`(?i)\bDATE\b`),
@@ -69,7 +71,7 @@ func ParseColumnDefinition(col string) (config.Column, error) {
 		return column, nil
 	}
 
-	fallbackPattern := regexp.MustCompile(`(?i)(?:VARCHAR|CHAR|DECIMAL|INT|BIGINT|SMALLINT|TINYINT|DATETIME|DATE|TIMESTAMP|DOUBLE|FLOAT|BOOLEAN)`)
+	fallbackPattern := regexp.MustCompile(`(?i)(?:VARCHAR|STRING|VARIANT|CHAR|DECIMAL|INT|BIGINT|SMALLINT|TINYINT|DATETIME|DATE|TIMESTAMP|DOUBLE|FLOAT|BOOLEAN)`)
 	if fallback := fallbackPattern.FindString(strings.ToUpper(col)); fallback != "" {
 		column.Type = fallback
 	}

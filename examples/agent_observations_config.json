@@ -1,0 +1,224 @@
+{
+  "datetime_range": ["2026-06-01 00:00:00", "2026-06-07 23:59:59"],
+  "partition_by_date": "event_time",
+  "low_cardinality": {
+    "type": true,
+    "status": true,
+    "tenant": true,
+    "app": true,
+    "environment": true,
+    "task_category": true,
+    "trace_archetype": true,
+    "model": true,
+    "tool_name": true
+  },
+  "fields": {
+    "trace_id": {
+      "id_reuse": {
+        "enabled": true,
+        "pool_size": 200000,
+        "reuse_ratio": 0.7,
+        "hot_ratio": 0.01,
+        "hot_reuse_rate": 0.8,
+        "format": "hex32",
+        "distribution": "hot",
+        "time_span": {
+          "enabled": true,
+          "min": "7h",
+          "max": "9h",
+          "time_field": "event_time"
+        },
+        "repeat_distribution": {
+          "enabled": true,
+          "cycle_rows": 1000000,
+          "buckets": [
+            {"count": 100, "weight": 20},
+            {"count": 1000, "weight": 30},
+            {"count": 10000, "weight": 30},
+            {"count": 100000, "weight": 20}
+          ]
+        }
+      }
+    },
+    "chat_id": {
+      "id_reuse": {
+        "enabled": true,
+        "pool_size": 80000,
+        "format": "chat_%d",
+        "trace_group": {
+          "enabled": true,
+          "source_field": "trace_id",
+          "time_field": "event_time",
+          "format": "chat_%d",
+          "cycle_sources": 100000,
+          "buckets": [
+            {"traces_per_chat": 10, "weight": 30, "duration": "2h"},
+            {"traces_per_chat": 20, "weight": 30, "duration": "4h"},
+            {"traces_per_chat": 30, "weight": 20, "duration": "8h"},
+            {"traces_per_chat": 40, "weight": 10, "duration": "16h"},
+            {"traces_per_chat": 50, "weight": 10, "duration": "32h"}
+          ]
+        }
+      }
+    },
+    "observation_id": {
+      "id_reuse": {
+        "enabled": true,
+        "pool_size": 1,
+        "reuse_ratio": 0,
+        "format": "uuid"
+      }
+    },
+    "parent_observation_id": {
+      "id_reuse": {
+        "enabled": true,
+        "pool_size": 200000,
+        "reuse_ratio": 0.35,
+        "hot_ratio": 0.01,
+        "hot_reuse_rate": 0.8,
+        "format": "uuid",
+        "distribution": "hot"
+      },
+      "null_ratio": 0.25
+    },
+    "event_time": {
+      "daily_time_distribution": {
+        "enabled": true,
+        "peak_start": "08:00:00",
+        "peak_end": "16:00:00",
+        "peak_ratio": 0.8
+      }
+    },
+    "seq_no": {
+      "range": [1, 200]
+    },
+    "biz_date": {
+      "date_range": ["2026-06-01", "2026-06-07"]
+    },
+    "type": {
+      "values": [
+        ["agent_step", 0.22],
+        ["llm_generation", 0.22],
+        ["tool_call", 0.18],
+        ["tool_result", 0.18],
+        ["retrieval", 0.08],
+        ["guardrail_check", 0.06],
+        ["error", 0.06]
+      ]
+    },
+    "status": {
+      "values": [
+        ["success", 0.84],
+        ["retry", 0.08],
+        ["failed", 0.05],
+        ["timeout", 0.03]
+      ]
+    },
+    "tenant": {
+      "values": [
+        ["tenant_prod_01", 0.45],
+        ["tenant_prod_02", 0.25],
+        ["tenant_stage_01", 0.15],
+        ["tenant_dev_01", 0.1],
+        ["tenant_sandbox_01", 0.05]
+      ]
+    },
+    "app": {
+      "values": [
+        ["harness-agent", 0.4],
+        ["llm-gateway", 0.2],
+        ["pipeline-orchestrator", 0.16],
+        ["tool-executor", 0.14],
+        ["rag-service", 0.1]
+      ]
+    },
+    "environment": {
+      "values": [
+        ["prod", 0.7],
+        ["stage", 0.2],
+        ["dev", 0.1]
+      ]
+    },
+    "task_category": {
+      "values": [
+        ["ci_failure_analysis", 0.25],
+        ["deployment_remediation", 0.22],
+        ["code_review", 0.2],
+        ["incident_summary", 0.18],
+        ["security_triage", 0.15]
+      ]
+    },
+    "trace_archetype": {
+      "values": [
+        ["short_chat", 0.45],
+        ["multi_step_agent", 0.25],
+        ["tool_heavy_agent", 0.18],
+        ["long_context_debug", 0.08],
+        ["failed_retry_loop", 0.04]
+      ]
+    },
+    "model": {
+      "values": [
+        ["gpt-4o", 0.35],
+        ["gpt-4.1", 0.25],
+        ["claude-3-5-sonnet", 0.25],
+        ["llama-3.1-70b", 0.15]
+      ]
+    },
+    "tool_name": {
+      "values": [
+        ["github.read_file", 0.18],
+        ["github.search_code", 0.16],
+        ["shell.exec", 0.16],
+        ["jira.get_issue", 0.12],
+        ["k8s.get_pods", 0.1],
+        ["logs.search", 0.1],
+        ["vector.retrieve", 0.1],
+        ["none", 0.08]
+      ]
+    },
+    "input": {
+      "large_json": {
+        "enabled": true,
+        "template": "codex_agent_request",
+        "size_buckets": [
+          {"min": "1KB", "max": "20KB", "weight": 99.99},
+          {"min": "64KB", "max": "128KB", "weight": 0.01}
+        ]
+      }
+    },
+    "output": {
+      "large_json": {
+        "enabled": true,
+        "template": "codex_agent_response",
+        "size_buckets": [
+          {"min": "1KB", "max": "20KB", "weight": 99.99},
+          {"min": "64KB", "max": "128KB", "weight": 0.01}
+        ]
+      }
+    },
+    "input_tokens": {
+      "range": [1000, 180000]
+    },
+    "output_tokens": {
+      "range": [256, 64000]
+    },
+    "total_cost": {
+      "range": [0.001, 12.5]
+    },
+    "latency_ms": {
+      "range": [80, 120000]
+    },
+    "payload": {
+      "large_json": {
+        "enabled": true,
+        "template": "harness_agent_json",
+        "size_buckets": [
+          {"min": "1KB", "max": "20KB", "weight": 94.99},
+          {"min": "20KB", "max": "64KB", "weight": 5},
+          {"min": "64KB", "max": "10MB", "weight": 0.01}
+        ]
+      }
+    }
+  }
+}
